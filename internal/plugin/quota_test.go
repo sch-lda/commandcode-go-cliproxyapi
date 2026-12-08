@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,10 +11,59 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	quotaabi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	quotaapi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 
 	"commandcode-go-cliproxyapi/internal/config"
 	"commandcode-go-cliproxyapi/resources"
 )
+
+func TestCommandCodeStandardQuota(t *testing.T) {
+	f := &fakeCaller{responder: func(method string, payload []byte) ([]byte, error) {
+		var req hostHTTPReq
+		if method != pluginabi.MethodHostHTTPDo || json.Unmarshal(payload, &req) != nil || req.Headers.Get("Authorization") != "Bearer selected-key" {
+			t.Errorf("invalid host request: %s", method)
+			return nil, nil
+		}
+		var body string
+		switch req.URL {
+		case "https://quota.test/alpha/billing/credits":
+			body = `{"credits":{"monthlyCredits":51.5,"purchasedCredits":2},"windowLimits":{"limited":true,"fiveHour":{"used":0.5,"cap":14,"resetAt":1789657174807},"weekly":{"used":36,"cap":35,"exceeded":true}}}`
+		case "https://quota.test/alpha/billing/subscriptions":
+			body = `{"success":true,"data":{"planId":"individual-goat","currentPeriodEnd":"2026-10-16T04:03:37.000Z"}}`
+		default:
+			t.Errorf("unexpected quota request: %s", req.URL)
+			return nil, nil
+		}
+		return hostOK(pluginapi.HTTPResponse{StatusCode: http.StatusOK, Body: []byte(body)}), nil
+	}}
+	m := NewManager(NewHostBridge(f.call))
+	m.cfg = config.Config{BaseURL: "https://quota.test/provider/v1"}
+	var described quotaapi.QuotaDescribeResponse
+	decodeResult(t, mustHandle(t, m, quotaabi.MethodQuotaDescribe, []byte(`{}`)), &described)
+	if len(described.SupportedProviders) != 1 || described.SupportedProviders[0] != ProviderID {
+		t.Fatalf("unsupported provider descriptor: %+v", described)
+	}
+	var result quotaapi.QuotaFetchResponse
+	decodeResult(t, mustHandle(t, m, quotaabi.MethodQuotaFetch, []byte(`{"provider":"commandcode","auth_index":"selected","attributes":{"api_key":"selected-key"}}`)), &result)
+	if result.Subscription == nil || result.Subscription.Plan != "GOAT" || len(result.Groups) != 1 || len(result.Groups[0].Buckets) != 3 {
+		t.Fatalf("quota = %+v", result)
+	}
+	buckets := result.Groups[0].Buckets
+	for i, want := range []struct {
+		name     string
+		fraction float64
+	}{
+		{"rolling", 1 - 0.5/14}, {"weekly", 0}, {"monthly", 1 - 18.5/72},
+	} {
+		if buckets[i].Window != want.name || math.Abs(buckets[i].RemainingFraction-want.fraction) > 1e-9 {
+			t.Fatalf("%s bucket = %+v", want.name, buckets[i])
+		}
+	}
+	if buckets[0].ResetTime != time.UnixMilli(1789657174807).UTC().Format(time.RFC3339) || buckets[2].ResetTime != "2026-10-16T04:03:37Z" {
+		t.Fatalf("incorrect reset times: %+v", buckets)
+	}
+}
 
 func TestManagementRegistration(t *testing.T) {
 	m := NewManager(nil)

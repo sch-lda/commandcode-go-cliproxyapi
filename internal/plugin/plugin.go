@@ -13,6 +13,8 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	quotaabi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	quotaapi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 
 	"commandcode-go-cliproxyapi/internal/catalog"
 	"commandcode-go-cliproxyapi/internal/config"
@@ -25,7 +27,7 @@ const ProviderID = "commandcode"
 // pluginName / pluginVersion are reported in registration metadata.
 const (
 	pluginName    = "commandcode-go-cliproxyapi"
-	pluginVersion = "0.1.4"
+	pluginVersion = "0.1.5"
 )
 
 // githubRepoURL satisfies the host's validPlugin gate (host.go
@@ -33,7 +35,7 @@ const (
 // plugin store polls for updates, so it must be the repository this build is
 // published from. The project it was derived from is
 // https://github.com/massiveits/opencode-go-cliproxyapi.
-const githubRepoURL = "https://github.com/mczhoucn/commandcode-go-cliproxyapi"
+const githubRepoURL = "https://github.com/sch-lda/commandcode-go-cliproxyapi"
 
 // registerRefreshTimeout bounds ONLY the synchronous initial/reconfigure
 // refreshOnce so a slow catalog cannot block host startup/reconfigure for a
@@ -141,6 +143,22 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 		return m.registerManagement(request)
 	case pluginabi.MethodManagementHandle:
 		return m.handleManagement(request)
+	case quotaabi.MethodQuotaIdentifier:
+		return okEnvelope(map[string]string{"identifier": ProviderID}), nil
+	case quotaabi.MethodQuotaDescribe:
+		return okEnvelope(quotaapi.QuotaDescribeResponse{SupportedProviders: []string{ProviderID}, DisplayName: "CommandCode"}), nil
+	case quotaabi.MethodQuotaFetch:
+		var req quotaapi.QuotaFetchRequest
+		if json.Unmarshal(request, &req) != nil {
+			return ErrEnvelope("invalid_request", "malformed quota fetch request"), nil
+		}
+		quota, err := m.FetchQuota(context.Background(), req)
+		if err != nil {
+			return ErrEnvelope("quota_failure", err.Error()), nil
+		}
+		return okEnvelope(quota), nil
+	case quotaabi.MethodQuotaReset:
+		return ErrEnvelope("unsupported", "CommandCode does not support quota resets"), nil
 	case pluginabi.MethodExecutorIdentifier:
 		return okEnvelope(map[string]string{"identifier": ProviderID}), nil
 	case pluginabi.MethodExecutorCountTokens:
@@ -173,6 +191,7 @@ type capabilities struct {
 	ExecutorInputFormats  []string                     `json:"executor_input_formats,omitempty"`
 	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
 	ManagementAPI         bool                         `json:"management_api"`
+	QuotaProvider         bool                         `json:"quota_provider"`
 }
 
 type registrationResult struct {
@@ -200,6 +219,7 @@ func registrationEnvelope() []byte {
 			ExecutorInputFormats:  formats,
 			ExecutorOutputFormats: formats,
 			ManagementAPI:         true,
+			QuotaProvider:         true,
 		},
 	})
 }

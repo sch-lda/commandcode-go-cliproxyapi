@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	quotaapi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 
 	"commandcode-go-cliproxyapi/resources"
 )
@@ -244,7 +245,7 @@ func (m *Manager) HandleManagement(ctx context.Context, req pluginapi.Management
 			card.Error = "无法读取此认证文件的 API key，请刷新账户列表"
 			return quotaJSON(card)
 		}
-		usage, account, email, err := fetchQuota(ctx, m.bridge, baseURL, timeout, key)
+		usage, account, email, err := fetchQuota(ctx, m.bridge, baseURL, timeout, key, true)
 		if err != nil {
 			card.Error = err.Error()
 			return quotaJSON(card)
@@ -261,6 +262,51 @@ func (m *Manager) HandleManagement(ctx context.Context, req pluginapi.Management
 		return quotaJSON(card)
 	}
 	return managementError(http.StatusNotFound, "unknown quota key")
+}
+
+// FetchQuota queries the credential selected by CPA without fetching or writing account identity.
+func (m *Manager) FetchQuota(ctx context.Context, req quotaapi.QuotaFetchRequest) (quotaapi.QuotaFetchResponse, error) {
+	if req.Provider != ProviderID {
+		return quotaapi.QuotaFetchResponse{}, fmt.Errorf("unsupported quota provider")
+	}
+	key := selectedAuthKey(req.Attributes, req.Metadata)
+	if key == "" {
+		return quotaapi.QuotaFetchResponse{}, fmt.Errorf("quota credential has no API key")
+	}
+	m.mu.RLock()
+	baseURL, timeout := m.cfg.BaseURL, m.cfg.RequestTimeout
+	m.mu.RUnlock()
+	usage, _, _, err := fetchQuota(ctx, m.bridge, baseURL, timeout, key, false)
+	if err != nil {
+		return quotaapi.QuotaFetchResponse{}, err
+	}
+	group := quotaapi.QuotaGroup{DisplayName: "CommandCode"}
+	for _, item := range []struct {
+		name   string
+		window *quotaWindow
+	}{
+		{"rolling", &usage.FiveHour}, {"weekly", &usage.Weekly}, {"monthly", usage.Month},
+	} {
+		w := item.window
+		if w == nil || w.Status == "unlimited" || w.Cap <= 0 || math.IsInf(w.Cap, 0) {
+			continue
+		}
+		remaining := 0.0
+		if w.Status != "exceeded" {
+			remaining = min(1, max(0, 1-w.Used/w.Cap))
+		}
+		group.Buckets = append(group.Buckets, quotaapi.QuotaBucket{
+			Window: item.name, RemainingFraction: remaining, ResetTime: w.ResetsAt,
+		})
+	}
+	if len(group.Buckets) == 0 {
+		return quotaapi.QuotaFetchResponse{}, fmt.Errorf("quota response has no readable windows")
+	}
+	result := quotaapi.QuotaFetchResponse{Groups: []quotaapi.QuotaGroup{group}}
+	if usage.Plan != "" {
+		result.Subscription = &quotaapi.QuotaSubscription{Plan: usage.Plan}
+	}
+	return result, nil
 }
 
 func quotaJSON(v any) (pluginapi.ManagementResponse, error) {
@@ -302,7 +348,7 @@ func AccountAPIBase(baseURL string) (string, error) {
 // an org) and email is the bare mailbox, the only form written into an auth
 // file. Both are best-effort — a key still shows its windows when only the
 // credit call succeeds.
-func fetchQuota(ctx context.Context, bridge *HostBridge, baseURL string, timeout time.Duration, key string) (quotaUsage, string, string, error) {
+func fetchQuota(ctx context.Context, bridge *HostBridge, baseURL string, timeout time.Duration, key string, includeIdentity bool) (quotaUsage, string, string, error) {
 	if bridge == nil {
 		return quotaUsage{}, "", "", fmt.Errorf("account bridge unavailable")
 	}
@@ -367,6 +413,9 @@ func fetchQuota(ctx context.Context, bridge *HostBridge, baseURL string, timeout
 	usage.Month = monthWindow(usage.PlanCredits, usage.CreditsLeft, usage.PurchasedCredits)
 	if usage.Month != nil {
 		usage.Month.ResetsAt = periodEndRFC3339(periodEnd)
+	}
+	if !includeIdentity {
+		return usage, "", "", nil
 	}
 	if raw, errWho := get(accountWhoamiPath); errWho == nil {
 		var who accountWhoami

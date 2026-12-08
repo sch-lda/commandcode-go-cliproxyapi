@@ -184,7 +184,7 @@ API key 不写在这份 YAML 里。CLIProxyAPI 认证文件是唯一来源。
 
 ### 配额页面
 
-额度显示在插件自己的页面。当前尚未接入 CPA 认证文件卡片使用的标准额度查询能力（`QuotaProvider`），通过 OAuth 新增也不会自动让该卡片显示额度。
+支持 `QuotaProvider` 的 CPA v8 可通过 `GET /v0/management/quota/providers` 发现 `commandcode`。向 `POST /v0/management/quota/fetch` 发送 `{"auth_index":"<凭据索引>"}`，可读取选中凭据的套餐和可用窗口 `rolling`、`weekly`、`monthly`，每项返回 `remainingFraction` 和 `resetTime`。查询不会写回认证文件。插件原有的账户页面仍可使用。
 管理后台 → **CommandCode** 里的 **CommandCode账户与额度** 页面读取与 `base-url` 同源的账号接口：
 
 | 接口 | 用途 |

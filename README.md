@@ -184,7 +184,7 @@ API keys are not configured in this YAML. CLIProxyAPI auth files are the only so
 
 ### Quota page
 
-Quota is displayed on the plugin's own page. The standard quota capability used by CPA auth-file cards (`QuotaProvider`) is not registered; adding an account through OAuth does not automatically add quota information to those cards.
+On CPA v8 hosts that support `QuotaProvider`, `GET /v0/management/quota/providers` lists `commandcode`. `POST /v0/management/quota/fetch` with `{"auth_index":"<selected credential index>"}` returns the plan and available `rolling`, `weekly`, and `monthly` windows as `remainingFraction` and `resetTime`. The query uses the selected credential and does not modify its auth file. The plugin's own account page remains available.
 The **CommandCode accounts and quota** page (Management Center → **CommandCode**) reads the account surface on the same authority as `base-url`:
 
 | Endpoint | Purpose |
