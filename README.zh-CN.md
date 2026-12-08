@@ -33,7 +33,7 @@ CommandCode GOAT / Pro / Max 通过它的 OpenAI 兼容入口访问：
 | Tencent Hy4 Preview | `tencent/hy4-preview` | `/chat/completions` |
 | DeepSeek V4 Flash Fast | `deepseek/deepseek-v4-flash-fast` | `/chat/completions` |
 
-因此本插件**仍保留将客户端请求转换为 OpenAI Chat Completions 的默认路径**，让 Responses 客户端也能使用这些模型。它不是“先尝试 Responses，失败后自动回退”；插件也不会因目录出现 `supported_endpoints` 就自动切换路由。`route-overrides` 可在确认某模型支持目标端点后显式改用 Messages 或 Responses。
+插件按 `supported_endpoints` 选择已启用的端点。支持 Chat Completions 时优先使用它，只有 Messages 的 Claude 模型走 `/messages`。`route-overrides` 优先，缺少端点字段的目录沿用 Chat Completions 默认行为。
 
 以上是本次发布准备时的目录快照，不是永久限制，也不代表逐模型推理实测。最新状态以[官方 Provider API 文档](https://commandcode.ai/docs/provider)及[实时模型目录](https://api.commandcode.ai/provider/v1/models)的 `supported_endpoints` 为准。
 

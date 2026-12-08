@@ -2,9 +2,7 @@
 // normalizes metadata, assigns routes, and serves the last good snapshot
 // (FR-002, FR-003, FR-004, FR-010).
 //
-// Route resolution priority follows arch spec §5: user route override >
-// built-in compatibility table > unsupported (excluded from the routable set,
-// kept in diagnostics).
+// Route resolution prefers explicit overrides, then the advertised endpoints.
 //
 // No scheduling lives here; M3 wires the refresh cadence.
 package catalog
@@ -15,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -86,20 +85,18 @@ type HostClient interface {
 	Do(ctx context.Context, req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error)
 }
 
-// rawModel tolerantly decodes one catalog entry; unknown fields —
-// including protocol/endpoint fields the catalog does not provide and
-// reasoning/tool_calling flags the plugin does not act on — are ignored via
-// json tags. Modality metadata accepts both spellings.
+// rawModel decodes the metadata needed for routing and model publication.
 type rawModel struct {
-	ID               string       `json:"id"`
-	DisplayName      string       `json:"display_name"`
-	ContextLength    int64        `json:"context_length"`
-	MaxOutputTokens  int64        `json:"max_output_tokens"`
-	InputModes       []string     `json:"input_modes"`
-	OutputModes      []string     `json:"output_modes"`
-	InputModalities  []string     `json:"input_modalities"`
-	OutputModalities []string     `json:"output_modalities"`
-	Thinking         *rawThinking `json:"thinking"`
+	ID                 string       `json:"id"`
+	DisplayName        string       `json:"display_name"`
+	ContextLength      int64        `json:"context_length"`
+	MaxOutputTokens    int64        `json:"max_output_tokens"`
+	InputModes         []string     `json:"input_modes"`
+	OutputModes        []string     `json:"output_modes"`
+	InputModalities    []string     `json:"input_modalities"`
+	OutputModalities   []string     `json:"output_modalities"`
+	Thinking           *rawThinking `json:"thinking"`
+	SupportedEndpoints []string     `json:"supported_endpoints"`
 }
 
 // rawThinking tolerantly decodes the optional per-model thinking object;
@@ -114,16 +111,7 @@ type rawThinking struct {
 	Levels         []string `json:"levels"`
 }
 
-// DefaultRoute is the route every catalog model takes when no
-// route-override claims it (arch §5 amended for the Chat-Completions-only
-// upstream): CommandCode serves OpenAI/OSS models on /provider/v1/
-// chat/completions only — its /messages endpoint accepts Claude models and
-// rejects OSS ids with "Model \"<id>\" is not supported on this endpoint",
-// and /provider/v1/responses is not a registered route at all. Publishing
-// models on those routes would advertise ids that can only fail, so the
-// family-prefix compatibility table is replaced by a single default; a
-// deployment whose upstream really does serve another protocol can pin
-// individual models (or a family) back with route-overrides.
+// DefaultRoute preserves compatibility with catalogs that omit supported_endpoints.
 const DefaultRoute = RouteChatCompletions
 
 // Manager owns the catalog snapshot. All accessors are safe for
@@ -260,12 +248,12 @@ func (m *Manager) swap(entries []rawModel, extraWarns ...string) {
 		}
 		seen[e.ID] = true
 		route, endpoint, ok, warn := m.resolve(e)
+		if !ok {
+			unsup = append(unsup, UnsupportedModel{UpstreamID: e.ID, Reason: warn})
+			continue
+		}
 		if warn != "" {
 			warns = append(warns, warn)
-		}
-		if !ok {
-			unsup = append(unsup, UnsupportedModel{UpstreamID: e.ID, Reason: "no route determined"})
-			continue
 		}
 		if !m.protocolEnabled(route) {
 			// Flags apply at snapshot build; a stale snapshot kept per
@@ -354,10 +342,8 @@ func (m *Manager) protocolEnabled(r Route) bool {
 	return true
 }
 
-// resolve applies route priority strictly: user override, then the
-// Chat-Completions-only default (arch §5 as amended for CommandCode). A
-// catalog entry is therefore always routable; the protocol gates and the
-// endpoint-escape check still filter what reaches the model list.
+// resolve keeps Chat Completions as the preferred advertised route, while
+// allowing models such as Claude to use their required native endpoint.
 func (m *Manager) resolve(e rawModel) (Route, string, bool, string) {
 	if o, ok := m.cfg.RouteOverrides[e.ID]; ok {
 		// Spec 04 §5: an override MUST be visible in diagnostics. Load
@@ -366,7 +352,29 @@ func (m *Manager) resolve(e rawModel) (Route, string, bool, string) {
 		return Route(o.Protocol), o.Endpoint, true, fmt.Sprintf(
 			"model %q routed via user override (%s %s)", e.ID, o.Protocol, o.Endpoint)
 	}
-	return DefaultRoute, "", true, ""
+	if e.SupportedEndpoints == nil {
+		return DefaultRoute, "", true, ""
+	}
+	var firstAdvertised Route
+	for _, route := range []Route{RouteChatCompletions, RouteResponses, RouteMessages} {
+		path := route.EndpointPath()
+		if !slices.ContainsFunc(e.SupportedEndpoints, func(endpoint string) bool {
+			endpoint = strings.TrimSpace(endpoint)
+			return endpoint == path || endpoint == strings.TrimPrefix(path, "/v1")
+		}) {
+			continue
+		}
+		if m.protocolEnabled(route) {
+			return route, "", true, ""
+		}
+		if firstAdvertised == "" {
+			firstAdvertised = route
+		}
+	}
+	if firstAdvertised != "" {
+		return firstAdvertised, "", true, ""
+	}
+	return "", "", false, "no supported chat endpoint in model catalog"
 }
 
 // JoinUpstreamURL joins the configured base-url onto an endpoint path and

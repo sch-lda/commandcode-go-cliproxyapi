@@ -33,7 +33,7 @@ When this plugin was created, CommandCode did not yet provide OpenAI Responses. 
 | Tencent Hy4 Preview | `tencent/hy4-preview` | `/chat/completions` |
 | DeepSeek V4 Flash Fast | `deepseek/deepseek-v4-flash-fast` | `/chat/completions` |
 
-The plugin therefore **retains translation to OpenAI Chat Completions as its default path**, allowing Responses clients to use models that lack native Responses support. This is not a Responses-first retry/fallback mechanism, and the plugin does not automatically switch routes based on `supported_endpoints`. Use explicit `route-overrides` only after confirming that a model supports the chosen Messages or Responses endpoint.
+The plugin chooses an enabled endpoint from `supported_endpoints`. It prefers Chat Completions when available and sends Messages-only Claude models to `/messages`. `route-overrides` take precedence, and catalogs that omit endpoint metadata retain the Chat Completions default.
 
 This is a release-preparation catalog snapshot, not a permanent restriction or a per-model inference test. Check the [official Provider API documentation](https://commandcode.ai/docs/provider) and the live [model catalog](https://api.commandcode.ai/provider/v1/models) for current `supported_endpoints`.
 
@@ -57,7 +57,7 @@ Without this plugin, a manual CommandCode GOAT / Pro / Max integration must mana
 ## Features
 
 - **Single Provider Namespace**: models appear as `commandcode/deepseek/deepseek-v4.1-flash`, `commandcode/z-ai/glm-5.3-flash`, … (prefix configurable, can be disabled for bare upstream ids).
-- **Multi-Protocol Client Translation**: by default, OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses requests are translated into upstream OpenAI Chat Completions calls, with responses converted back, including streaming. This path remains for models without native Responses support, despite broader official Responses availability. Explicit `route-overrides` can select another verified upstream endpoint.
+- **Multi-Protocol Client Translation**: the plugin translates Chat Completions, Messages, and Responses requests to the selected upstream endpoint and converts responses back, including streams.
 - **Reasoning Preservation**: upstream `reasoning`, `reasoning_details[].text`, and `reasoning_content` are normalized across targets:
   - Claude clients get a leading `thinking` block with `thinking_delta` events;
   - Responses clients get a leading `reasoning` output item with `response.reasoning_summary_*` events;

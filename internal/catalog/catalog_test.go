@@ -106,6 +106,30 @@ func TestRefreshRequestShape(t *testing.T) {
 	}
 }
 
+func TestRefreshRoutesPublishedEndpoints(t *testing.T) {
+	body := []byte(`{"data":[
+		{"id":"claude-sonnet-5-5","supported_endpoints":["/messages"]},
+		{"id":"claude-haiku-5-5","supported_endpoints":["/v1/messages"]},
+		{"id":"deepseek","supported_endpoints":["/responses","/chat/completions","/messages"]},
+		{"id":"responses-only","supported_endpoints":["/responses"]},
+		{"id":"decision","supported_endpoints":["/systemone"]}
+	]}`)
+	m := newManager(testCfg(), &fakeClient{resp: pluginapi.HTTPResponse{StatusCode: 200, Body: body}})
+	mustRefresh(t, m)
+	for id, want := range map[string]Route{
+		"claude-sonnet-5-5": RouteMessages, "claude-haiku-5-5": RouteMessages,
+		"deepseek": RouteChatCompletions, "responses-only": RouteResponses,
+	} {
+		got := findModel(t, m.Models(), id)
+		if got.Protocol != want || got.EndpointPath != want.EndpointPath() {
+			t.Errorf("%s routed as %+v, want %q", id, got, want)
+		}
+	}
+	if _, ok := m.Lookup("decision"); ok {
+		t.Fatal("decision-only model should not be routable")
+	}
+}
+
 func TestRefreshSuccess(t *testing.T) {
 	body := `{"data":[
 		{"id":"gpt-5.6-luna"},
