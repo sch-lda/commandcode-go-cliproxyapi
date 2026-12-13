@@ -183,8 +183,7 @@ func resolveCommandCodeSessionID(req executorRequest) (string, *errclass.Error) 
 // valid requests without a user turn use the fixed empty-input digest.
 func deriveCommandCodeSessionID(sourceFormat string, originalRequest []byte) (string, *errclass.Error) {
 	var content strings.Builder
-	appendParts := func(raw json.RawMessage, target string) *errclass.Error {
-		parts, eErr := shared.DecodeStringOrParts(raw, target)
+	appendParts := func(parts []shared.ContentPart, eErr *errclass.Error) *errclass.Error {
 		if eErr != nil {
 			return eErr
 		}
@@ -217,7 +216,7 @@ func deriveCommandCodeSessionID(sourceFormat string, originalRequest []byte) (st
 			} else if msg.Role != "user" {
 				break
 			}
-			if eErr := appendParts(msg.Content, "/v1/chat/completions"); eErr != nil {
+			if eErr := appendParts(shared.DecodeStringOrParts(msg.Content, "/v1/chat/completions")); eErr != nil {
 				return "", eErr
 			}
 		}
@@ -246,11 +245,10 @@ func deriveCommandCodeSessionID(sourceFormat string, originalRequest []byte) (st
 				case "image":
 					content.WriteString(block.URL)
 				case "tool_result":
-					text, eErr := shared.ToolResultText(block.Result, "tool messages carry text only")
-					if eErr != nil {
+					// Session identity excludes tool status.
+					if eErr := appendParts(shared.ClaudeToolResultParts(block.Result, false)); eErr != nil {
 						return "", eErr
 					}
-					content.WriteString(text)
 				}
 			}
 		}
@@ -274,7 +272,7 @@ func deriveCommandCodeSessionID(sourceFormat string, originalRequest []byte) (st
 			} else if !isUserMessage {
 				break
 			}
-			if eErr := appendParts(item.Content, "/v1/responses"); eErr != nil {
+			if eErr := appendParts(shared.DecodeStringOrParts(item.Content, "/v1/responses")); eErr != nil {
 				return "", eErr
 			}
 		}

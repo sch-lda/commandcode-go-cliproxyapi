@@ -2,6 +2,16 @@
 
 本文件记录面向使用者的更新摘要。详细版本历史见 [RELEASE_NOTES.md](RELEASE_NOTES.md)，操作步骤见 [中文说明](README.zh-CN.md) / [English README](README.md)。
 
+## v0.1.7 — 2026-12-13
+
+- 修复 Responses 工具返回截图时出现 `function_call_output carries text only` 的错误。支持图片 URL、Base64 数据 URL 和图文混合结果。
+- 保留并行工具调用与图片的对应关系。更新后重启 CPA 即可，沿用现有配置和认证文件。
+
+### v0.1.7 English highlights — 2026-12-13
+
+- Fix `function_call_output carries text only` when tools return screenshots. Tool results can include remote images, Base64 data URLs and text.
+- Keep images associated with their originating calls during parallel tool use. Restart CPA after updating. Existing configuration and auth files still work.
+
 ## v0.1.4 — 2026-11-04
 
 - 修复管理后台启用“记住密码”后，CommandCode 页面仍提示“Enable Remember password”的兼容性问题：管理后台新的 `enc::v2::` 认证存储格式现在可以被插件正确读取。

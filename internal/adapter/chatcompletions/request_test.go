@@ -567,6 +567,46 @@ func TestBuildRequestResponses(t *testing.T) {
 	}
 }
 
+func TestResponsesParallelToolImages(t *testing.T) {
+	m := mustBuild(t, "openai-response", `{"input":[
+		{"type":"function_call","call_id":"a","name":"read"},
+		{"type":"function_call","call_id":"b","name":"screenshot"},
+		{"type":"function_call_output","call_id":"a","output":[
+			{"type":"input_text","text":"before"},
+			{"type":"input_image","image_url":"data:image/png;base64,QUJD","detail":"high"},
+			{"type":"input_text","text":"after"}
+		]},
+		{"type":"reasoning","summary":[]},
+		{"type":"function_call_output","call_id":"b","output":[{"type":"input_image","image_url":"https://x/i.png"}]},
+		{"role":"assistant","content":"done"}
+	]}`, nil)
+	msgs := m["messages"].([]any)
+	if len(msgs) != 5 || msgs[4].(map[string]any)["content"] != "done" {
+		t.Fatalf("unexpected message order: %v", msgs)
+	}
+	images := msgs[3].(map[string]any)
+	parts := images["content"].([]any)
+	if images["role"] != "user" || len(parts) != 4 {
+		t.Fatalf("tool images = %v", images)
+	}
+	for i, id := range []string{"a", "b"} {
+		tool := msgs[i+1].(map[string]any)
+		label := parts[2*i].(map[string]any)["text"].(string)
+		want := label
+		if i == 0 {
+			want = "before" + label + "after"
+		}
+		if tool["role"] != "tool" || tool["tool_call_id"] != id || tool["content"] != want || !strings.Contains(label, id) {
+			t.Fatalf("mismatched tool and image label: %v, %q", tool, label)
+		}
+	}
+	first := parts[1].(map[string]any)["image_url"].(map[string]any)
+	second := parts[3].(map[string]any)["image_url"].(map[string]any)
+	if first["url"] != "data:image/png;base64,QUJD" || first["detail"] != "high" || second["url"] != "https://x/i.png" {
+		t.Fatalf("images = %v", parts)
+	}
+}
+
 func TestBuildRequestResponsesVariants(t *testing.T) {
 	t.Run("empty string input yields no messages", func(t *testing.T) {
 		m := mustBuild(t, "openai-response", `{"input":""}`, nil)
@@ -593,6 +633,15 @@ func TestBuildRequestResponsesVariants(t *testing.T) {
 		tool := m["messages"].([]any)[0].(map[string]any)
 		if tool["role"] != "tool" || tool["tool_call_id"] != "c1" || tool["content"] != "ab" {
 			t.Fatalf("array output not flattened: %v", tool)
+		}
+	})
+	t.Run("image-only tool result at end of input", func(t *testing.T) {
+		m := mustBuild(t, "openai-response", `{"input":[{"type":"function_call_output","call_id":"c1","output":[
+			{"type":"input_image","image_url":"https://x/i.png"}
+		]}]}`, nil)
+		msgs := m["messages"].([]any)
+		if len(msgs) != 2 || msgs[0].(map[string]any)["content"] == "" || msgs[1].(map[string]any)["role"] != "user" {
+			t.Fatalf("missing final tool image: %v", msgs)
 		}
 	})
 	// OpenAI Responses compact form (and the pi agent): {role, content}
@@ -695,6 +744,7 @@ func TestBuildRequestResponsesErrors(t *testing.T) {
 		{"input wrong shape", `{"input":5}`},
 		{"system with image part", `{"input":[{"type":"message","role":"system","content":[{"type":"input_image","image_url":{"url":"https://x"}}]}]}`},
 		{"image missing url", `{"input":[{"type":"message","role":"user","content":[{"type":"input_image"}]}]}`},
+		{"tool image missing url", `{"input":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image"}]}]}`},
 		{"malformed content", `{"input":[{"type":"message","role":"user","content":{"bad":1}}]}`},
 		{"developer content wrong shape", `{"input":[{"type":"message","role":"developer","content":{"bad":1}}]}`},
 	}

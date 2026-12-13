@@ -491,6 +491,29 @@ func TestResponsesItems(t *testing.T) {
 	}
 }
 
+func TestResponsesToolImages(t *testing.T) {
+	m, eErr := respReq(t, `{"input":[
+		{"type":"function_call","call_id":"c1","name":"screenshot","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c1","output":[
+			{"type":"input_image","image_url":"data:image/png;base64,QUJD"},
+			{"type":"input_text","text":"next"},
+			{"type":"input_image","image_url":"https://x/i.png"}
+		]}
+	]}`)
+	if eErr != nil {
+		t.Fatal(eErr)
+	}
+	result := m["messages"].([]any)[1].(map[string]any)["content"].([]any)[0]
+	want := map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": []any{
+		map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "QUJD"}},
+		map[string]any{"type": "text", "text": "next"},
+		map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": "https://x/i.png"}},
+	}}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("tool_result = %v, want %v", result, want)
+	}
+}
+
 func TestResponsesReasoningOmittedWhenEmptySummary(t *testing.T) {
 	m, eErr := respReq(t, `{"input":[{"type":"reasoning","summary":[]}]}`)
 	if eErr != nil {

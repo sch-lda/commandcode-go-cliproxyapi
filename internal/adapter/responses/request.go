@@ -11,7 +11,6 @@ package responses
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -113,15 +112,33 @@ func contentParts(raw json.RawMessage, role string) ([]map[string]any, *errclass
 	if eErr != nil {
 		return nil, eErr
 	}
+	return renderParts(parts, role), nil
+}
+
+func renderParts(parts []shared.ContentPart, role string) []map[string]any {
 	out := make([]map[string]any, 0, len(parts))
 	for _, p := range parts {
 		if p.ImageURL != "" {
-			out = append(out, imagePart(p.ImageURL))
+			image := imagePart(p.ImageURL)
+			if p.Detail != "" {
+				image["detail"] = p.Detail
+			}
+			out = append(out, image)
 			continue
 		}
 		out = append(out, textPart(role, p.Text))
 	}
-	return out, nil
+	return out
+}
+
+// Keep the compact string form for text-only results. Responses accepts
+// input_text and input_image parts in the same function_call_output.
+func functionCallOutput(callID string, parts []map[string]any) map[string]any {
+	var output any = parts
+	if !slices.ContainsFunc(parts, func(p map[string]any) bool { return p["type"] == "input_image" }) {
+		output = shared.JoinTexts(parts)
+	}
+	return map[string]any{"type": "function_call_output", "call_id": callID, "output": output}
 }
 
 // fromChatCompletions translates a Chat Completions request into a
@@ -227,17 +244,7 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 			if eErr != nil {
 				return nil, eErr
 			}
-			for _, p := range parts {
-				if typ, _ := p["type"].(string); typ != "input_text" && typ != "output_text" {
-					return nil, errclass.Translation(fmt.Sprintf(
-						"unsupported tool content part type %q; function_call_output carries text only", typ))
-				}
-			}
-			req.Input = append(req.Input, map[string]any{
-				"type":    "function_call_output",
-				"call_id": m.ToolCallID,
-				"output":  shared.JoinTexts(parts),
-			})
+			req.Input = append(req.Input, functionCallOutput(m.ToolCallID, parts))
 		default:
 			return nil, shared.ValidateRole(m.Role, EndpointPath)
 		}
@@ -298,9 +305,8 @@ func reasoningEffortFor(effort string, ts *pluginapi.ThinkingSupport) (string, b
 // Explicit omission policy (FR-005 "where compatible"): stop_sequences is
 // dropped (no Responses equivalent); thinking/redacted_thinking blocks are
 // dropped because signed Anthropic chain-of-thought has no Responses input
-// representation (the thinking *control* maps to reasoning.effort); images
-// nested inside tool_result content are rejected descriptively, never
-// silently lost (FR-005). The tool_result is_error flag has no Responses
+// representation (the thinking *control* maps to reasoning.effort).
+// The tool_result is_error flag has no Responses
 // field and is preserved as an "[error] " marker in the output text rather
 // than lost silently.
 func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport) ([]byte, *errclass.Error) {
@@ -356,18 +362,11 @@ func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.Thinkin
 				})
 			case "tool_result":
 				flush()
-				output, eErr := shared.ToolResultText(blk.Result, "function_call_output carries text only")
+				result, eErr := shared.ClaudeToolResultParts(blk.Result, blk.IsError)
 				if eErr != nil {
 					return nil, eErr
 				}
-				if blk.IsError {
-					output = shared.ToolResultErrorPrefix + output
-				}
-				req.Input = append(req.Input, map[string]any{
-					"type":    "function_call_output",
-					"call_id": blk.CallID,
-					"output":  output,
-				})
+				req.Input = append(req.Input, functionCallOutput(blk.CallID, renderParts(result, "tool")))
 			case "thinking", "redacted_thinking":
 				// omitted per the FR-005 policy in the doc comment
 			default:

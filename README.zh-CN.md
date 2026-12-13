@@ -58,6 +58,7 @@ CommandCode GOAT / Pro / Max 通过它的 OpenAI 兼容入口访问：
 
 - **单一 Provider 命名空间**：模型形如 `commandcode/deepseek/deepseek-v4.1-flash`、`commandcode/z-ai/glm-5.3-flash`（前缀可配置，也可关闭而直接使用上游裸 id）。
 - **多协议客户端翻译**：默认把 OpenAI Chat Completions、Anthropic Messages、OpenAI Responses 请求转换成上游 OpenAI Chat Completions 调用，再转换响应（含流式）。官方 Responses 已覆盖多数模型，但保留该路径以兼容尚未支持 Responses 的模型；显式 `route-overrides` 可选择其他已核实可用的上游接口。
+- **工具返回图片**支持图片 URL 和 Base64 数据 URL。Responses 和 Messages 保留工具结果内的图文顺序。转到 Chat Completions 时，插件在工具文本中标记图片位置，将同批调用的图片按调用 ID 和序号放进紧随其后的 `user` 消息。上游模型需支持图片输入。
 - **思考内容保真**：把上游的 `reasoning`、`reasoning_details[].text`、`reasoning_content` 归一化到各目标格式：
   - Claude 客户端：前置一个 `thinking` 块 + `thinking_delta` 事件；
   - Responses 客户端：前置一个 `reasoning` output item + `response.reasoning_summary_*` 事件；
@@ -72,12 +73,12 @@ CommandCode GOAT / Pro / Max 通过它的 OpenAI 兼容入口访问：
 - **CLIProxyAPI**：`v7.2.138+`
 - **Go**：1.26+（`-buildmode=c-shared` 需要启用 CGO）
 
-## v0.1.4 升级与发布说明
+## v0.1.7 升级与发布说明
 
-- 本版本修复管理后台已勾选“记住密码”时，CommandCode 配额页和 OAuth 页仍显示“Enable Remember password”的兼容性问题。现在两处页面都能解码旧的 `enc::v1::` 和当前的 `enc::v2::` `cli-proxy-auth` 存储格式，并按 v2 要求使用当前地址推导密钥。
+- 本版本支持 Responses 工具返回截图和图文混合结果。使用此功能时，请选择支持图片输入的上游模型。
 - 已有认证文件继续使用。插件配置中的 `api-keys` 已停用，不会自动导入。新增账户可在 **CommandCode → CommandCode账户与额度** 输入已有 API key，或通过 **OAuth 登录 → CommandCode** 授权添加，无需再手工向配置文件添加 key；仍可自行上传认证文件，禁用和删除仍在宿主认证文件页。
 - 手动升级时，替换与目标操作系统、处理器架构对应的插件库，重启 CLIProxyAPI，再刷新管理后台。只修改本仓库的版本号，不会更新已经运行的插件。
-- 向 [CPA 插件仓库](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)提交前，需要发布 GitHub 标签 `v0.1.4`。每个受支持平台应提供 `commandcode-go-cliproxyapi_0.1.4_<goos>_<goarch>.zip`，并提供汇总的 SHA-256 校验文件 `checksums.txt`。推送版本标签后，现有构建流程会生成这些文件。
+- 向 [CPA 插件仓库](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)提交前，需要发布 GitHub 标签 `v0.1.7`。每个受支持平台应提供 `commandcode-go-cliproxyapi_0.1.7_<goos>_<goarch>.zip`，并提供汇总的 SHA-256 校验文件 `checksums.txt`。推送版本标签后，现有构建流程会生成这些文件。
 - 每个 ZIP 的根目录只能包含一个对应的插件库：`commandcode-go-cliproxyapi.so`、`commandcode-go-cliproxyapi.dylib` 或 `commandcode-go-cliproxyapi.dll`。插件 ID 和仓库地址保持不变；插件仓库通过最新 GitHub Release 获取版本。
 
 

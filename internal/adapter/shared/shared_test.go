@@ -346,21 +346,21 @@ func equalJSON(a, b any) bool {
 	return string(ab) == string(bb)
 }
 
-func TestOpenAIImageURL(t *testing.T) {
-	url, eErr := OpenAIImageURL(json.RawMessage(`{"url":"https://x/a.png"}`))
-	if eErr != nil || url != "https://x/a.png" {
-		t.Fatalf("object form = %q %v", url, eErr)
+func TestDecodeOpenAIImage(t *testing.T) {
+	part, eErr := decodeOpenAIImage(json.RawMessage(`{"url":"https://x/a.png","detail":"high"}`), "")
+	if eErr != nil || part.ImageURL != "https://x/a.png" || part.Detail != "high" {
+		t.Fatalf("object form = %+v %v", part, eErr)
 	}
-	url, eErr = OpenAIImageURL(json.RawMessage(`"https://x/b.jpg"`))
-	if eErr != nil || url != "https://x/b.jpg" {
-		t.Fatalf("string form = %q %v", url, eErr)
+	part, eErr = decodeOpenAIImage(json.RawMessage(`"https://x/b.jpg"`), "low")
+	if eErr != nil || part.ImageURL != "https://x/b.jpg" || part.Detail != "low" {
+		t.Fatalf("string form = %+v %v", part, eErr)
 	}
 	for name, raw := range map[string]json.RawMessage{
 		"absent":       nil,
 		"empty object": json.RawMessage(`{}`),
 		"empty string": json.RawMessage(`""`),
 	} {
-		if _, eErr := OpenAIImageURL(raw); eErr == nil ||
+		if _, eErr := decodeOpenAIImage(raw, ""); eErr == nil ||
 			!strings.Contains(eErr.Message, "image content part missing url") {
 			t.Fatalf("%s: err = %v", name, eErr)
 		}
@@ -433,26 +433,25 @@ func TestClaudeSystemText(t *testing.T) {
 	}
 }
 
-func TestToolResultText(t *testing.T) {
+func TestClaudeToolResultParts(t *testing.T) {
 	for _, raw := range []json.RawMessage{nil, json.RawMessage(`null`)} {
-		if got, _ := ToolResultText(raw, "n"); got != "" {
-			t.Errorf("absent content = %q", got)
+		if got, eErr := ClaudeToolResultParts(raw, false); eErr != nil || len(got) != 0 {
+			t.Errorf("absent content = %v, %v", got, eErr)
 		}
 	}
-	if got, _ := ToolResultText(json.RawMessage(`"plain"`), "n"); got != "plain" {
-		t.Errorf("string content = %q", got)
+	got, eErr := ClaudeToolResultParts(json.RawMessage(`[
+		{"type":"text","text":"a"},
+		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}},
+		{"type":"text","text":"b"}
+	]`), true)
+	want := []ContentPart{{Text: "[error] "}, {Text: "a"}, {ImageURL: "data:image/png;base64,QUJD"}, {Text: "b"}}
+	if eErr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("tool result = %v, %v; want %v", got, eErr, want)
 	}
-	got, eErr := ToolResultText(json.RawMessage(`[{"type":"text","text":"a"},{"type":"text","text":"b"}]`), "n")
-	if eErr != nil || got != "ab" {
-		t.Errorf("block array = %q, %v; want ab, nil", got, eErr)
-	}
-	if _, eErr := ToolResultText(json.RawMessage(`[{"type":"image","source":{}}]`), "tool messages carry text only"); eErr == nil ||
-		eErr.Class != errclass.ClassTranslation ||
-		eErr.Message != `unsupported tool_result block type "image"; tool messages carry text only` {
-		t.Errorf("non-text block err = %+v", eErr)
-	}
-	if _, eErr := ToolResultText(json.RawMessage(`42`), "n"); eErr == nil || eErr.Class != errclass.ClassTranslation {
-		t.Errorf("malformed content err = %+v", eErr)
+	for _, raw := range []string{`42`, `[{"type":"image","source":{}}]`, `[{"type":"video"}]`} {
+		if _, eErr := ClaudeToolResultParts(json.RawMessage(raw), false); eErr == nil || eErr.Class != errclass.ClassTranslation {
+			t.Errorf("malformed content %s: %+v", raw, eErr)
+		}
 	}
 }
 
@@ -1159,7 +1158,7 @@ func TestJoinTexts(t *testing.T) {
 // DecodeStringOrParts owns the empty-input policy for every target route:
 // absent/null, empty strings, and empty-text parts all decode to zero
 // parts; known part types keep arrival order; images resolve through
-// OpenAIImageURL; unknown types are ClassUnsupported naming the target.
+// decodeOpenAIImage. Unknown types are ClassUnsupported naming the target.
 func TestDecodeStringOrParts(t *testing.T) {
 	for name, raw := range map[string]json.RawMessage{
 		"absent": nil,
@@ -1357,9 +1356,9 @@ func TestResponsesRequestDecodeHelpers(t *testing.T) {
 	if eErr != nil || len(items) != 1 || items[0].Type != "function_call_output" {
 		t.Fatalf("array output input = %+v, %v", items, eErr)
 	}
-	got, eErr := FunctionCallOutputText(items[0].Output)
-	if eErr != nil || got != "ab" {
-		t.Fatalf("array output text = %q, %v", got, eErr)
+	got, eErr := DecodeStringOrParts(items[0].Output, "/v1/chat/completions")
+	if eErr != nil || !reflect.DeepEqual(got, []ContentPart{{Text: "a"}, {Text: "b"}}) {
+		t.Fatalf("array output parts = %v, %v", got, eErr)
 	}
 }
 

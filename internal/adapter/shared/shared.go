@@ -440,73 +440,6 @@ func ClaudeSystemText(raw json.RawMessage) (string, *errclass.Error) {
 	return b.String(), nil
 }
 
-// FunctionCallOutputText flattens a Responses function_call_output.output
-// field into the string both Chat Completions and Messages tool results
-// already send upstream. The field is a JSON string or an array of text
-// parts (input_text, output_text, or text). Non-text parts are rejected
-// rather than dropped: function_call_output carries text only.
-func FunctionCallOutputText(raw json.RawMessage) (string, *errclass.Error) {
-	if !HasContent(raw) {
-		return "", nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, nil
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err != nil {
-		return "", errclass.Translation("function_call_output.output must be a string or an array of text parts: " + err.Error())
-	}
-	var b strings.Builder
-	for _, p := range parts {
-		switch p.Type {
-		case "text", "input_text", "output_text":
-			b.WriteString(p.Text)
-		default:
-			return "", errclass.Translation(fmt.Sprintf(
-				"unsupported tool content part type %q; function_call_output carries text only", p.Type))
-		}
-	}
-	return b.String(), nil
-}
-
-// ToolResultText flattens Claude tool_result content (JSON string or text
-// block array) into one text string for the target protocol's tool-result
-// field. Non-text blocks have no textual representation and are rejected
-// descriptively rather than dropped (FR-005); targetNoun names the target
-// wire vocabulary so each serving route keeps its own wording ("tool
-// messages carry text only", "function_call_output carries text only").
-// One kernel serves both adapters so the flatten and rejection policy
-// cannot diverge again.
-func ToolResultText(raw json.RawMessage, targetNoun string) (string, *errclass.Error) {
-	if !HasContent(raw) {
-		return "", nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, nil
-	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return "", errclass.Translation("tool_result content must be a string or an array of blocks")
-	}
-	var b strings.Builder
-	for _, blk := range blocks {
-		if blk.Type != "text" {
-			return "", errclass.Translation(fmt.Sprintf(
-				"unsupported tool_result block type %q; %s", blk.Type, targetNoun))
-		}
-		b.WriteString(blk.Text)
-	}
-	return b.String(), nil
-}
-
 // ClaudeImageURL converts an Anthropic image block source into an image
 // URL for OpenAI-style targets, encoding base64 sources as data URLs
 // (FR-005 multimodal preservation). Strict validation shared by every
@@ -1243,8 +1176,7 @@ type RespItem struct {
 	CallID    string          `json:"call_id,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Arguments string          `json:"arguments,omitempty"`
-	// Output is a JSON string or an array of text parts. Kept raw so either
-	// shape decodes; FunctionCallOutputText flattens it for upstream.
+	// Output is a JSON string or an ordered array of text and image parts.
 	Output  json.RawMessage `json:"output,omitempty"`
 	Summary []struct {
 		Text string `json:"text"`
@@ -1318,6 +1250,7 @@ func JoinTexts(parts []map[string]any) string {
 type ContentPart struct {
 	Text     string
 	ImageURL string // resolved image URL; empty for text parts
+	Detail   string // OpenAI image detail, when specified
 }
 
 // DecodeStringOrParts is THE shared string-or-parts kernel owning the
@@ -1344,6 +1277,7 @@ func DecodeStringOrParts(raw json.RawMessage, targetLabel string) ([]ContentPart
 		Type     string          `json:"type"`
 		Text     string          `json:"text"`
 		ImageURL json.RawMessage `json:"image_url"`
+		Detail   string          `json:"detail"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return nil, errclass.Translation("malformed message content: " + err.Error())
@@ -1354,11 +1288,11 @@ func DecodeStringOrParts(raw json.RawMessage, targetLabel string) ([]ContentPart
 			return nil, ValidateContentPart(p.Type, targetLabel)
 		}
 		if p.Type == "image_url" || p.Type == "input_image" {
-			url, eErr := OpenAIImageURL(p.ImageURL)
+			image, eErr := decodeOpenAIImage(p.ImageURL, p.Detail)
 			if eErr != nil {
 				return nil, eErr
 			}
-			out = append(out, ContentPart{ImageURL: url})
+			out = append(out, image)
 			continue
 		}
 		if p.Text != "" { // uniform DROP policy: no dead text parts upstream
@@ -1437,6 +1371,38 @@ type ClaudeBlock struct {
 	Input   json.RawMessage // tool_use arguments (absent → nil)
 	Result  json.RawMessage // tool_result payload (string or block array)
 	IsError bool            // tool_result is_error flag
+}
+
+// ClaudeToolResultParts preserves the order of text and images inside a tool_result.
+func ClaudeToolResultParts(raw json.RawMessage, isError bool) ([]ContentPart, *errclass.Error) {
+	var parts []ContentPart
+	if isError {
+		parts = append(parts, ContentPart{Text: ToolResultErrorPrefix})
+	}
+	if !HasContent(raw) {
+		return parts, nil
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return append(parts, ContentPart{Text: text}), nil
+	}
+	blocks, eErr := decodeClaudeBlocks(raw)
+	if eErr != nil {
+		return nil, eErr
+	}
+	for _, blk := range blocks {
+		switch blk.Kind {
+		case "text":
+			if blk.Text != "" {
+				parts = append(parts, ContentPart{Text: blk.Text})
+			}
+		case "image":
+			parts = append(parts, ContentPart{ImageURL: blk.URL})
+		default:
+			return nil, errclass.Translation(fmt.Sprintf("unsupported tool_result block type %q", blk.Kind))
+		}
+	}
+	return parts, nil
 }
 
 // ClaudeMessageRecord is one Anthropic Messages message turn: Content is
@@ -1595,24 +1561,20 @@ func decodeClaudeBlocks(raw json.RawMessage) ([]ClaudeBlock, *errclass.Error) {
 	return blocks, nil
 }
 
-// OpenAIImageURL extracts the image URL from an OpenAI-style content part:
-// {"url": ...} object form or plain string form. An empty or absent URL is
-// a translation failure.
-func OpenAIImageURL(raw json.RawMessage) (string, *errclass.Error) {
-	var url string
-	if len(raw) > 0 {
-		var obj struct {
-			URL string `json:"url"`
-		}
-		if json.Unmarshal(raw, &obj) == nil && obj.URL != "" {
-			return obj.URL, nil
-		}
-		json.Unmarshal(raw, &url)
+// Responses places detail alongside image_url; Chat Completions nests it.
+func decodeOpenAIImage(raw json.RawMessage, detail string) (ContentPart, *errclass.Error) {
+	var image struct {
+		URL    string `json:"url"`
+		Detail string `json:"detail"`
 	}
-	if url == "" {
-		return "", errclass.Translation("image content part missing url")
+	image.Detail = detail
+	if HasContent(raw) && json.Unmarshal(raw, &image.URL) != nil && json.Unmarshal(raw, &image) != nil {
+		return ContentPart{}, errclass.Translation("image_url must be a string or an object with a url")
 	}
-	return url, nil
+	if image.URL == "" {
+		return ContentPart{}, errclass.Translation("image content part missing url")
+	}
+	return ContentPart{ImageURL: image.URL, Detail: image.Detail}, nil
 }
 
 // UnsupportedFormat reports a source protocol no translator in the calling

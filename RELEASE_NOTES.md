@@ -2,6 +2,18 @@
 
 User-facing change summary: [ChangeLog](CHANGELOG.md). Supported plans: **CommandCode GOAT / Pro / Max**, not CommandCode Go.
 
+## v0.1.7 — Images in tool results (2026-12-13)
+
+- Fix `function_call_output carries text only` when a Responses tool returns a screenshot. Remote image URLs and Base64 data URLs can appear alongside text.
+- Responses and Messages keep images inside tool results. For Chat Completions, the plugin labels images by call ID and position and sends them in one `user` message after all parallel tool replies.
+- Use a model that accepts images. Replace the plugin library and restart CPA. Existing configuration and auth files still work.
+
+**中文**
+
+- 修复 Responses 工具返回截图时触发 `function_call_output carries text only` 的问题。支持图片 URL、Base64 数据 URL 和图文混合结果。
+- Responses 和 Messages 在工具结果中保留图文顺序。转为 Chat Completions 时，插件按调用 ID 和图片序号标记图片，在同批工具全部回复后通过一条 `user` 消息发送。
+- 请选择支持图片输入的模型。替换插件库并重启 CPA 即可，配置和认证文件沿用原有设置。
+
 ## v0.1.4 — Management Center remembered-auth compatibility (2026-11-04)
 
 - Fix the quota and OAuth pages showing “Enable Remember password” when Management Center already had Remember password enabled. The plugin now decodes the current `enc::v2::` `cli-proxy-auth` storage format as well as legacy `enc::v1::` values.

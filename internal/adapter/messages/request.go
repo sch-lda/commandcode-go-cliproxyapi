@@ -136,6 +136,22 @@ func (b *msgBuilder) add(key, role string, block anthropicBlock) {
 	b.cur.Content = append(b.cur.Content.([]anthropicBlock), block)
 }
 
+// Both OpenAI APIs can supply tool results as ordered text and image parts.
+func (b *msgBuilder) addToolResult(callID string, raw json.RawMessage) *errclass.Error {
+	blocks, eErr := contentParts(raw)
+	if eErr != nil {
+		return eErr
+	}
+	var content any = blocks
+	if !hasImage(blocks) {
+		content = shared.JoinTexts(blocks)
+	}
+	b.add("user:tool", "user", anthropicBlock{
+		"type": "tool_result", "tool_use_id": callID, "content": content,
+	})
+	return nil
+}
+
 func (b *msgBuilder) flush() {
 	if b.cur == nil {
 		return
@@ -265,17 +281,9 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 				})
 			}
 		case "tool":
-			blocks, eErr := contentParts(m.Content)
-			if eErr != nil {
+			if eErr := b.addToolResult(m.ToolCallID, m.Content); eErr != nil {
 				return nil, eErr
 			}
-			content := any(shared.JoinTexts(blocks))
-			if hasImage(blocks) {
-				content = blocks // mixed parts keep their per-part order
-			}
-			b.add("user:tool", "user", anthropicBlock{
-				"type": "tool_result", "tool_use_id": m.ToolCallID, "content": content,
-			})
 		case "user":
 			blocks, eErr := contentParts(m.Content)
 			if eErr != nil {
@@ -387,13 +395,9 @@ func fromResponses(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupp
 				"type": "tool_use", "id": item.CallID, "name": item.Name, "input": input,
 			})
 		case "function_call_output":
-			text, eErr := shared.FunctionCallOutputText(item.Output)
-			if eErr != nil {
+			if eErr := b.addToolResult(item.CallID, item.Output); eErr != nil {
 				return nil, eErr
 			}
-			b.add("user:tool", "user", anthropicBlock{
-				"type": "tool_result", "tool_use_id": item.CallID, "content": text,
-			})
 		case "reasoning":
 			// Best-effort: keep summary text as a thinking block;
 			// encrypted_content has no Anthropic equivalent, so the

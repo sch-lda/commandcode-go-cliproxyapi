@@ -6,6 +6,7 @@ package chatcompletions
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -93,13 +94,18 @@ func isValidThinking(raw json.RawMessage) bool {
 }
 
 type imageURLField struct {
-	URL string `json:"url"`
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type ccContentPart struct {
 	Type     string         `json:"type"`
 	Text     string         `json:"text,omitempty"`
 	ImageURL *imageURLField `json:"image_url,omitempty"`
+}
+
+func imagePart(p shared.ContentPart) ccContentPart {
+	return ccContentPart{Type: "image_url", ImageURL: &imageURLField{URL: p.ImageURL, Detail: p.Detail}}
 }
 
 type ccMessage struct {
@@ -168,11 +174,12 @@ func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSuppo
 	if src.System != "" {
 		out.Messages = append(out.Messages, ccMessage{Role: "system", Content: src.System})
 	}
+	var images toolImageQueue
 	for i := range src.Messages {
 		m := &src.Messages[i]
 		switch m.Role {
 		case "user":
-			msgs, eErr := claudeUserMessages(m)
+			msgs, eErr := claudeUserMessages(m, &images)
 			if eErr != nil {
 				return nil, eErr
 			}
@@ -183,12 +190,14 @@ func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSuppo
 				return nil, eErr
 			}
 			if msg != nil {
+				images.flush(&out.Messages)
 				out.Messages = append(out.Messages, *msg)
 			}
 		default:
 			return nil, shared.ValidateRole(m.Role, EndpointPath)
 		}
 	}
+	images.flush(&out.Messages)
 	for _, t := range src.Tools {
 		// Claude tools carry no type field; validation cannot reject here.
 		schema := shared.ObjectSchema(t.InputSchema)
@@ -200,25 +209,45 @@ func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSuppo
 	return encode(out), nil
 }
 
-// claudeResultText flattens tool_result content (string or text blocks)
-// into a tool-message string via the shared kernel; non-text blocks have
-// no tool-message equivalent and are rejected descriptively rather than
-// dropped (FR-005).
-func claudeResultText(content json.RawMessage) (string, *errclass.Error) {
-	return shared.ToolResultText(content, "tool messages carry text only")
+// Chat Completions only accepts text in tool messages. Keep image references
+// in place and send the images together after all parallel tool replies.
+type toolImageQueue []ccContentPart
+
+func (q *toolImageQueue) toolMessage(callID string, parts []shared.ContentPart) ccMessage {
+	var text strings.Builder
+	index := 0
+	for _, part := range parts {
+		if part.ImageURL == "" {
+			text.WriteString(part.Text)
+			continue
+		}
+		index++
+		label := fmt.Sprintf("[Tool %q image %d]", callID, index)
+		text.WriteString(label)
+		*q = append(*q, ccContentPart{Type: "text", Text: label}, imagePart(part))
+	}
+	return ccMessage{Role: "tool", ToolCallID: callID, Content: text.String()}
+}
+
+func (q *toolImageQueue) flush(msgs *[]ccMessage) {
+	if len(*q) > 0 {
+		*msgs = append(*msgs, ccMessage{Role: "user", Content: []ccContentPart(*q)})
+		*q = nil
+	}
 }
 
 // claudeUserMessages converts a user turn into Chat Completions messages:
 // text/image blocks become one user message (plain string when only
 // text), each tool_result block becomes a separate role:"tool" message
 // carrying its tool_use_id (FR-005).
-func claudeUserMessages(m *shared.ClaudeMessageRecord) ([]ccMessage, *errclass.Error) {
+func claudeUserMessages(m *shared.ClaudeMessageRecord, images *toolImageQueue) ([]ccMessage, *errclass.Error) {
 	var msgs []ccMessage
 	var parts []ccContentPart
 	flush := func() {
 		if len(parts) == 0 {
 			return
 		}
+		images.flush(&msgs)
 		var c any = parts
 		if len(parts) == 1 && parts[0].Type == "text" {
 			c = parts[0].Text
@@ -237,19 +266,12 @@ func claudeUserMessages(m *shared.ClaudeMessageRecord) ([]ccMessage, *errclass.E
 		case "image":
 			parts = append(parts, ccContentPart{Type: "image_url", ImageURL: &imageURLField{URL: blk.URL}})
 		case "tool_result":
-			text, eErr := claudeResultText(blk.Result)
+			result, eErr := shared.ClaudeToolResultParts(blk.Result, blk.IsError)
 			if eErr != nil {
 				return nil, eErr
 			}
-			if blk.IsError {
-				// Same convention as the Responses-route twin so the
-				// flag is never silently erased (FR-005).
-				text = shared.ToolResultErrorPrefix + text
-			}
 			flush()
-			msgs = append(msgs, ccMessage{
-				Role: "tool", Content: text, ToolCallID: blk.CallID,
-			})
+			msgs = append(msgs, images.toolMessage(blk.CallID, result))
 		default:
 			return nil, shared.UnsupportedPartType(blk.Kind, EndpointPath)
 		}
@@ -346,6 +368,7 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 	if eErr != nil {
 		return nil, eErr
 	}
+	var images toolImageQueue
 	for _, item := range items {
 		kind := shared.NormalizeResponsesItemType(item)
 		if kind == "" {
@@ -356,6 +379,9 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 			content, eErr := respContent(item.Content)
 			if eErr != nil {
 				return nil, eErr
+			}
+			if content != nil {
+				images.flush(&out.Messages)
 			}
 			switch item.Role {
 			case "system", "developer":
@@ -383,6 +409,7 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 				return nil, shared.ValidateRole(item.Role, EndpointPath)
 			}
 		case "function_call":
+			images.flush(&out.Messages)
 			tc := shared.CCToolCall{ID: item.CallID, Type: "function"}
 			tc.Function.Name = item.Name
 			tc.Function.Arguments = shared.DefaultArgs(item.Arguments)
@@ -399,19 +426,18 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 				Role: "assistant", ToolCalls: []shared.CCToolCall{tc},
 			})
 		case "function_call_output":
-			text, eErr := shared.FunctionCallOutputText(item.Output)
+			parts, eErr := shared.DecodeStringOrParts(item.Output, EndpointPath)
 			if eErr != nil {
 				return nil, eErr
 			}
-			out.Messages = append(out.Messages, ccMessage{
-				Role: "tool", Content: text, ToolCallID: item.CallID,
-			})
+			out.Messages = append(out.Messages, images.toolMessage(item.CallID, parts))
 		case "reasoning":
 			// omitted: no Chat Completions equivalent (FR-005 policy)
 		default:
 			return nil, shared.UnsupportedInputItemType(item.Type)
 		}
 	}
+	images.flush(&out.Messages)
 
 	for _, t := range src.Tools {
 		if eErr := shared.FunctionTool(t.Type, EndpointPath); eErr != nil {
@@ -445,7 +471,7 @@ func respContent(raw json.RawMessage) (any, *errclass.Error) {
 	out := make([]ccContentPart, 0, len(parts))
 	for _, p := range parts {
 		if p.ImageURL != "" {
-			out = append(out, ccContentPart{Type: "image_url", ImageURL: &imageURLField{URL: p.ImageURL}})
+			out = append(out, imagePart(p))
 			continue
 		}
 		out = append(out, ccContentPart{Type: "text", Text: p.Text})

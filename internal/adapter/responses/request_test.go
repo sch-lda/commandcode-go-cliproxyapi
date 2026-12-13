@@ -545,7 +545,7 @@ func TestFromClaudeMessagesErrors(t *testing.T) {
 		{"image base64 source empty", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64"}}]}]}`, errclass.ClassTranslation},
 		{"image unknown source type", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"s3"}}]}]}`, errclass.ClassTranslation},
 		{"malformed tool_result payload", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":42}]}]}`, errclass.ClassTranslation},
-		{"image inside tool_result rejected", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{"type":"url","url":"https://x/i.png"}}]}]}]}`, errclass.ClassTranslation},
+		{"tool_result image missing url", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{"type":"url"}}]}]}]}`, errclass.ClassTranslation},
 		{"unsupported block type", `{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"document","source":{"type":"text"}}]}]}`, errclass.ClassUnsupported},
 		{"malformed tool_choice", `{"max_tokens":10,"tool_choice":42}`, errclass.ClassTranslation},
 		{"unknown tool_choice type", `{"max_tokens":10,"tool_choice":{"type":"blowup"}}`, errclass.ClassTranslation},
@@ -556,13 +556,18 @@ func TestFromClaudeMessagesErrors(t *testing.T) {
 			wantErr(t, eErr, tc.class)
 		})
 	}
-	// The tool_result image rejection names the target field, mirroring
-	// the Chat Completions route's wording style — never silent loss.
-	_, eErr := BuildRequest("m", "claude", []byte(
-		`{"max_tokens":10,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{"type":"url","url":"https://x/i.png"}}]}]}]}`), nil)
-	if eErr == nil || eErr.Class != errclass.ClassTranslation ||
-		!strings.Contains(eErr.Message, "function_call_output carries text only") {
-		t.Fatalf("tool_result image not rejected descriptively: %+v", eErr)
+}
+
+func TestFromClaudeToolResultImage(t *testing.T) {
+	body := `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[
+		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}}
+	]}]}]}`
+	m := decodeReq(t, mustBuild(t, "m", "claude", []byte(body), nil))
+	item := itemMap(t, inputItems(t, m), 0)
+	parts := item["output"].([]any)
+	if item["type"] != "function_call_output" || item["call_id"] != "t" || len(parts) != 1 ||
+		parts[0].(map[string]any)["type"] != "input_image" || parts[0].(map[string]any)["image_url"] != "data:image/png;base64,QUJD" {
+		t.Fatalf("tool_result image = %v", item)
 	}
 }
 
@@ -655,16 +660,19 @@ func TestRespToolChoiceKindsExhaustive(t *testing.T) {
 	}
 }
 
-// Images in Chat Completions tool results are rejected descriptively like
-// the claude leg's tool_result policy — never silently dropped (FR-005).
-func TestFromChatCompletionsImageInToolContentRejected(t *testing.T) {
-	_, eErr := BuildRequest("m", "openai", []byte(
-		`{"messages":[{"role":"tool","tool_call_id":"t","content":[
-			{"type":"text","text":"a"},
-			{"type":"image_url","image_url":{"url":"https://x/i.png"}}]}]}`), nil)
-	if eErr == nil || eErr.Class != errclass.ClassTranslation ||
-		!strings.Contains(eErr.Message, "function_call_output carries text only") {
-		t.Fatalf("tool image not rejected descriptively: %+v", eErr)
+func TestFromChatCompletionsImageInToolContent(t *testing.T) {
+	body := `{"messages":[{"role":"tool","tool_call_id":"t","content":[
+		{"type":"text","text":"a"},
+		{"type":"image_url","image_url":{"url":"https://x/i.png","detail":"low"}}]}]}`
+	m := decodeReq(t, mustBuild(t, "m", "openai", []byte(body), nil))
+	item := itemMap(t, inputItems(t, m), 0)
+	parts := item["output"].([]any)
+	if item["type"] != "function_call_output" || item["call_id"] != "t" || len(parts) != 2 ||
+		parts[0].(map[string]any)["type"] != "input_text" || parts[0].(map[string]any)["text"] != "a" {
+		t.Fatalf("tool output = %v", item)
+	}
+	if img := parts[1].(map[string]any); img["type"] != "input_image" || img["image_url"] != "https://x/i.png" || img["detail"] != "low" {
+		t.Fatalf("image = %v", img)
 	}
 }
 
