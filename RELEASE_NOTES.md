@@ -2,6 +2,16 @@
 
 User-facing change summary: [ChangeLog](CHANGELOG.md). Supported plans: **CommandCode GOAT / Pro / Max**, not CommandCode Go.
 
+## v0.1.8 — Linux x64 release (2026-12-13)
+
+- This release provides the Linux x64 (amd64) plugin ZIP and `checksums.txt`. It includes the v0.1.7 fix for screenshots in Responses tool results.
+- Extract `commandcode-go-cliproxyapi.so`, replace the installed library and restart CPA. Existing configuration and auth files still work.
+
+**中文**
+
+- 此版本仅发布 Linux x64（amd64）插件 ZIP 和 `checksums.txt`，包含 v0.1.7 对 Responses 工具返回截图的修复。
+- 解压后替换 `commandcode-go-cliproxyapi.so` 并重启 CPA，沿用现有配置和认证文件。
+
 ## v0.1.7 — Images in tool results (2026-12-13)
 
 - Fix `function_call_output carries text only` when a Responses tool returns a screenshot. Remote image URLs and Base64 data URLs can appear alongside text.

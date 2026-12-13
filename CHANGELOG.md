@@ -2,6 +2,14 @@
 
 本文件记录面向使用者的更新摘要。详细版本历史见 [RELEASE_NOTES.md](RELEASE_NOTES.md)，操作步骤见 [中文说明](README.zh-CN.md) / [English README](README.md)。
 
+## v0.1.8 — 2026-12-13
+
+- GitHub Release 仅提供 Linux x64（amd64）插件压缩包和 `checksums.txt`。包含 v0.1.7 的工具图片修复。
+
+### v0.1.8 English highlights — 2026-12-13
+
+- GitHub Releases now provide only the Linux x64 (amd64) plugin archive and `checksums.txt`. This build includes the v0.1.7 tool image fix.
+
 ## v0.1.7 — 2026-12-13
 
 - 修复 Responses 工具返回截图时出现 `function_call_output carries text only` 的错误。支持图片 URL、Base64 数据 URL 和图文混合结果。

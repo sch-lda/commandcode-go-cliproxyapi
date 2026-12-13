@@ -73,13 +73,12 @@ Without this plugin, a manual CommandCode GOAT / Pro / Max integration must mana
 - **CLIProxyAPI**: `v7.2.138+`
 - **Go Toolchain**: Go 1.26+ (CGO enabled for `-buildmode=c-shared`)
 
-## v0.1.7 upgrade and release notes
+## v0.1.8 upgrade and release notes
 
 - Responses tools can return screenshots and mixed text and image results. Choose a model that accepts images to use this feature.
 - Existing auth files remain usable. Plugin `api-keys` config is retired and is not imported. Add an existing key in **CommandCode → CommandCode accounts and quota**, or use **OAuth login → CommandCode** without manually adding keys to configuration. Auth-file uploads remain available; disable and delete stay on the host auth-file page.
-- For a manual upgrade, replace the library for the target OS/architecture, restart CLIProxyAPI, then refresh Management Center. Updating this repository's version does not update an already running plugin.
-- For [CPA plugin-store publication](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements), use the GitHub release tag `v0.1.7`. Each supported platform needs `commandcode-go-cliproxyapi_0.1.7_<goos>_<goarch>.zip`, plus the release-wide `checksums.txt` in SHA-256 format. The existing build workflow generates these assets when a version tag is pushed.
-- Each ZIP must contain exactly one matching library at its root: `commandcode-go-cliproxyapi.so`, `commandcode-go-cliproxyapi.dylib`, or `commandcode-go-cliproxyapi.dll`. Keep the plugin ID and repository URL unchanged; the store reads the version from the latest GitHub release.
+- The [latest release](https://github.com/sch-lda/commandcode-go-cliproxyapi/releases/latest) provides only the Linux x64 (amd64) archive `commandcode-go-cliproxyapi_<version>_linux_amd64.zip` and its SHA-256 checksum in `checksums.txt`.
+- To upgrade manually, extract and replace `commandcode-go-cliproxyapi.so`, restart CLIProxyAPI, then refresh Management Center.
 
 
 ## Build

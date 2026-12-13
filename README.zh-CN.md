@@ -73,13 +73,12 @@ CommandCode GOAT / Pro / Max 通过它的 OpenAI 兼容入口访问：
 - **CLIProxyAPI**：`v7.2.138+`
 - **Go**：1.26+（`-buildmode=c-shared` 需要启用 CGO）
 
-## v0.1.7 升级与发布说明
+## v0.1.8 升级与发布说明
 
 - 本版本支持 Responses 工具返回截图和图文混合结果。使用此功能时，请选择支持图片输入的上游模型。
 - 已有认证文件继续使用。插件配置中的 `api-keys` 已停用，不会自动导入。新增账户可在 **CommandCode → CommandCode账户与额度** 输入已有 API key，或通过 **OAuth 登录 → CommandCode** 授权添加，无需再手工向配置文件添加 key；仍可自行上传认证文件，禁用和删除仍在宿主认证文件页。
-- 手动升级时，替换与目标操作系统、处理器架构对应的插件库，重启 CLIProxyAPI，再刷新管理后台。只修改本仓库的版本号，不会更新已经运行的插件。
-- 向 [CPA 插件仓库](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)提交前，需要发布 GitHub 标签 `v0.1.7`。每个受支持平台应提供 `commandcode-go-cliproxyapi_0.1.7_<goos>_<goarch>.zip`，并提供汇总的 SHA-256 校验文件 `checksums.txt`。推送版本标签后，现有构建流程会生成这些文件。
-- 每个 ZIP 的根目录只能包含一个对应的插件库：`commandcode-go-cliproxyapi.so`、`commandcode-go-cliproxyapi.dylib` 或 `commandcode-go-cliproxyapi.dll`。插件 ID 和仓库地址保持不变；插件仓库通过最新 GitHub Release 获取版本。
+- [最新发布](https://github.com/sch-lda/commandcode-go-cliproxyapi/releases/latest)仅提供 Linux x64（amd64）插件包 `commandcode-go-cliproxyapi_<版本>_linux_amd64.zip` 和 SHA-256 校验文件 `checksums.txt`。
+- 手动升级时，解压并替换 `commandcode-go-cliproxyapi.so`，重启 CLIProxyAPI，再刷新管理后台。
 
 
 ## 构建
