@@ -2,6 +2,20 @@
 
 User-facing change summary: [ChangeLog](CHANGELOG.md). Supported plans: **CommandCode GOAT / Pro / Max**, not CommandCode Go.
 
+## v0.1.9 — Session ID header and fallback (2026-12-19)
+
+- Send the session ID to CommandCode in the required `CommandCode-Session-Id` header instead of the old `x-commandcode-session` header.
+- When the client sends no session ID, the plugin reuses the existing fallback: a stable hash of the initial user turn content. The same conversation gets the same ID on every request.
+- Also recognize the agent session headers CommandCode accepts (`X-Claude-Code-Session-Id`, `session-id`, `session_id`, `x-session-affinity`, `x-deepseek-harness-session-id`, `agent-session-id`, `x-session-id`). Invalid values (empty, longer than 256 characters, non-printable ASCII, `null`/`undefined`) are skipped and fall back to the derived hash.
+- Extract `commandcode-go-cliproxyapi.so` and restart CPA. Existing configuration and auth files still work.
+
+**中文**
+
+- 上游请求改用 CommandCode 要求的 `CommandCode-Session-Id` 请求头，不再发送旧的 `x-commandcode-session`。
+- 客户端没有会话标识时沿用原有兜底：对首轮用户内容计算稳定哈希；同一对话的后续请求复用同一个标识。
+- 同时识别 CommandCode 接受的其他代理会话请求头（`X-Claude-Code-Session-Id`、`session-id`、`session_id`、`x-session-affinity`、`x-deepseek-harness-session-id`、`agent-session-id`、`x-session-id`）。空值、超过 256 字符、非可打印 ASCII、`null`/`undefined` 会被跳过并回退到派生哈希。
+- 解压后替换 `commandcode-go-cliproxyapi.so` 并重启 CPA，沿用现有配置和认证文件。
+
 ## v0.1.8 — Linux x64 release (2026-12-13)
 
 - This release provides the Linux x64 (amd64) plugin ZIP and `checksums.txt`. It includes the v0.1.7 fix for screenshots in Responses tool results.

@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
@@ -15,10 +17,16 @@ func TestResolveCommandCodeSessionIDPrecedence(t *testing.T) {
 		headers  http.Header
 		want     string
 	}{
-		{name: "canonical wins", metadata: map[string]any{"canonical_session_id": "canonical"}, headers: http.Header{"X-Session-Affinity": []string{"header"}}, want: "canonical"},
-		{name: "headers use documented order", headers: http.Header{"X-Session-Affinity": []string{"affinity"}, "X-Commandcode-Session": []string{"commandcode"}}, want: "affinity"},
-		{name: "empty earlier header is skipped", headers: http.Header{"X-Session-Affinity": []string{""}, "X-Commandcode-Session": []string{"commandcode"}}, want: "commandcode"},
-		{name: "opaque values are preserved", headers: http.Header{"X-Session-Id": []string{"  opaque\tvalue  "}}, want: "  opaque\tvalue  "},
+		{name: "canonical wins", metadata: map[string]any{"canonical_session_id": "canonical"}, headers: http.Header{"X-Session-Affinity": []string{"affinity"}}, want: "canonical"},
+		{name: "CommandCode-Session-Id is first header", headers: http.Header{"CommandCode-Session-Id": []string{"commandcode"}, "X-Claude-Code-Session-Id": []string{"claude"}}, want: "commandcode"},
+		{name: "documented header order", headers: http.Header{"X-Session-Affinity": []string{"affinity"}, "X-Claude-Code-Session-Id": []string{"claude"}}, want: "claude"},
+		{name: "header lookup is case-insensitive", headers: http.Header{"commandcode-session-id": []string{"lower"}}, want: "lower"},
+		{name: "legacy header still accepted", headers: http.Header{"X-Commandcode-Session": []string{"legacy"}}, want: "legacy"},
+		{name: "empty earlier header is skipped", headers: http.Header{"CommandCode-Session-Id": []string{""}, "Session-Id": []string{"codex"}}, want: "codex"},
+		{name: "invalid earlier header is skipped", headers: http.Header{"CommandCode-Session-Id": []string{"bad\tvalue"}, "Agent-Session-Id": []string{"goose"}}, want: "goose"},
+		{name: "second value of same header is used", headers: http.Header{"CommandCode-Session-Id": []string{"bad\tvalue", "second"}}, want: "second"},
+		{name: "surrounding whitespace is trimmed", headers: http.Header{"X-Session-Id": []string{"  opaque value  "}}, want: "opaque value"},
+		{name: "invalid canonical falls through to header", metadata: map[string]any{"canonical_session_id": "bad\tcanonical"}, headers: http.Header{"CommandCode-Session-Id": []string{"header"}}, want: "header"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,6 +43,43 @@ func TestResolveCommandCodeSessionIDPrecedence(t *testing.T) {
 	want, wantErr := deriveCommandCodeSessionID(req.SourceFormat, req.OriginalRequest)
 	if eErr != wantErr || got != want {
 		t.Fatalf("fallback session = %q, error = %v, want %q, error %v", got, eErr, want, wantErr)
+	}
+}
+
+func TestResolveCommandCodeSessionIDRejectsInvalidValues(t *testing.T) {
+	const fallbackBody = `{"messages":[{"role":"user","content":"fallback"}]}`
+	fallback, fallbackErr := deriveCommandCodeSessionID("openai", []byte(fallbackBody))
+	if fallbackErr != nil {
+		t.Fatalf("derive fallback: %v", fallbackErr)
+	}
+	for _, invalid := range []string{
+		"",
+		"   ",
+		"bad\tvalue",
+		"bad\x00value",
+		"non-ascii-\u4e2d",
+		"null",
+		"undefined",
+		strings.Repeat("x", 257),
+	} {
+		t.Run(fmt.Sprintf("%q", invalid), func(t *testing.T) {
+			req := executorRequest{ExecutorRequest: pluginapi.ExecutorRequest{
+				Metadata:        map[string]any{"canonical_session_id": invalid},
+				Headers:         http.Header{"CommandCode-Session-Id": []string{invalid}},
+				SourceFormat:    "openai",
+				OriginalRequest: []byte(fallbackBody),
+			}}
+			got, eErr := resolveCommandCodeSessionID(req)
+			if eErr != nil || got != fallback {
+				t.Fatalf("session = %q, error = %v, want fallback %q", got, eErr, fallback)
+			}
+		})
+	}
+	if got, ok := normalizeCommandCodeSessionID(strings.Repeat("x", 256)); !ok || len(got) != 256 {
+		t.Fatalf("256-char value rejected: ok=%t len=%d", ok, len(got))
+	}
+	if got, ok := normalizeCommandCodeSessionID("valid-session"); !ok || got != "valid-session" {
+		t.Fatalf("valid value rejected: %q ok=%t", got, ok)
 	}
 }
 

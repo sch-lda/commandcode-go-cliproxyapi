@@ -228,7 +228,7 @@ func assertSessionHeaders(t *testing.T, wire map[string]any, wantSession, wantAu
 	if !ok {
 		t.Fatalf("headers missing: %v", wire)
 	}
-	if got := headers["X-Commandcode-Session"].([]any)[0].(string); got != wantSession {
+	if got := headers["Commandcode-Session-Id"].([]any)[0].(string); got != wantSession {
 		t.Fatalf("session = %q, want %q", got, wantSession)
 	}
 	if got := headers["Authorization"]; wantAuth != "" {
@@ -399,7 +399,7 @@ func TestExecuteChatRoute(t *testing.T) {
 	if headers["Authorization"].([]any)[0].(string) != "Bearer "+testKey {
 		t.Fatalf("auth header wrong: %v", headers)
 	}
-	if headers["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if headers["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("session header wrong: %v", headers)
 	}
 	var upstream map[string]any
@@ -457,7 +457,7 @@ func TestExecuteMessagesRouteNativeClaudePassesThrough(t *testing.T) {
 	if headers["Anthropic-Version"].([]any)[0].(string) == "" {
 		t.Fatalf("Anthropic-Version missing: %v", headers)
 	}
-	if headers["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if headers["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("session header wrong: %v", headers)
 	}
 	if _, has := headers["Authorization"]; has {
@@ -517,7 +517,7 @@ func TestExecuteResponsesRouteNativePassesThrough(t *testing.T) {
 	if headers["Authorization"].([]any)[0].(string) != "Bearer "+testKey {
 		t.Fatalf("bearer missing: %v", headers)
 	}
-	if headers["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if headers["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("session header wrong: %v", headers)
 	}
 }
@@ -630,7 +630,7 @@ func TestExecuteStreamHappyPathClaudeSource(t *testing.T) {
 	}
 	streamWire := decodePayload(t, f.callsOf(pluginabi.MethodHostHTTPDoStream)[0])
 	streamHeaders := streamWire["headers"].(map[string]any)
-	if streamHeaders["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if streamHeaders["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("stream session header wrong: %v", streamHeaders)
 	}
 	m.bridge.WaitForInFlight(5 * time.Second)
@@ -719,7 +719,7 @@ func TestExecuteStreamCloseAfterFinishFlushesTerminal(t *testing.T) {
 	}
 	streamWire := decodePayload(t, f.callsOf(pluginabi.MethodHostHTTPDoStream)[0])
 	streamHeaders := streamWire["headers"].(map[string]any)
-	if streamHeaders["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if streamHeaders["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("stream session header wrong: %v", streamHeaders)
 	}
 	m.bridge.WaitForInFlight(5 * time.Second)
@@ -875,7 +875,7 @@ func TestExecuteStreamResponsesRouteNative(t *testing.T) {
 	}
 	streamWire := decodePayload(t, f.callsOf(pluginabi.MethodHostHTTPDoStream)[0])
 	streamHeaders := streamWire["headers"].(map[string]any)
-	if streamHeaders["X-Commandcode-Session"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+	if streamHeaders["Commandcode-Session-Id"].([]any)[0].(string) != "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("stream session header wrong: %v", streamHeaders)
 	}
 	m.bridge.WaitForInFlight(5 * time.Second)
@@ -1336,7 +1336,7 @@ func TestConvertNonStreamSeamBranches(t *testing.T) {
 	if got := catalog.JoinUpstreamURL("https://gw.test/", "/v1/responses"); got != "https://gw.test/responses" {
 		t.Fatalf("url join = %q", got)
 	}
-	if got := upstreamAuthHeaders(catalog.RouteChatCompletions, "k", "session"); got.Get("Authorization") != "Bearer k" || got.Get("x-commandcode-session") != "session" {
+	if got := upstreamAuthHeaders(catalog.RouteChatCompletions, "k", "session"); got.Get("Authorization") != "Bearer k" || got.Get("CommandCode-Session-Id") != "session" || got.Get("x-commandcode-session") != "" {
 		t.Fatalf("bearer headers = %v", got)
 	}
 	// Adapters own status classification uniformly (§7).

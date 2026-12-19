@@ -73,6 +73,12 @@ CommandCode GOAT / Pro / Max 通过它的 OpenAI 兼容入口访问：
 - **CLIProxyAPI**：`v7.2.138+`
 - **Go**：1.26+（`-buildmode=c-shared` 需要启用 CGO）
 
+## v0.1.9 升级与发布说明
+
+- 上游请求改用 CommandCode 要求的 `CommandCode-Session-Id` 请求头；客户端没有提供会话标识时，按首轮用户内容生成稳定哈希作为兜底。
+- 识别 CommandCode 接受的各代理会话请求头，并跳过空值、超过 256 字符、非可打印 ASCII、`null`/`undefined` 等非法值。
+- [最新发布](https://github.com/sch-lda/commandcode-go-cliproxyapi/releases/latest)提供 Linux x64（amd64）插件包 `commandcode-go-cliproxyapi_<版本>_linux_amd64.zip` 和 SHA-256 校验文件 `checksums.txt`。解压并替换 `commandcode-go-cliproxyapi.so`，重启 CLIProxyAPI，再刷新管理后台；已有认证文件和配置继续使用。
+
 ## v0.1.8 升级与发布说明
 
 - 本版本支持 Responses 工具返回截图和图文混合结果。使用此功能时，请选择支持图片输入的上游模型。

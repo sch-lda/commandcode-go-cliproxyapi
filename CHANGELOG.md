@@ -2,6 +2,16 @@
 
 本文件记录面向使用者的更新摘要。详细版本历史见 [RELEASE_NOTES.md](RELEASE_NOTES.md)，操作步骤见 [中文说明](README.zh-CN.md) / [English README](README.md)。
 
+## v0.1.9 — 2026-12-19
+
+- 上游请求改用 CommandCode 要求的 `CommandCode-Session-Id` 请求头发送会话标识；客户端未提供时按首轮用户内容生成稳定哈希兜底。
+- 支持 CommandCode 接受的其他代理会话请求头，并校验会话标识为 1–256 个可打印 ASCII 字符；空值、`null`/`undefined` 或非法字符会被跳过并回退到哈希。
+
+### v0.1.9 English highlights — 2026-12-19
+
+- Send the session ID in the `CommandCode-Session-Id` request header required by CommandCode. When the client provides none, a stable hash of the initial user turn is used as the fallback.
+- Accept the other agent session headers CommandCode documents, and validate session IDs as 1–256 printable ASCII characters. Empty values, `null`/`undefined` and invalid characters are skipped in favor of the hash fallback.
+
 ## v0.1.8 — 2026-12-13
 
 - GitHub Release 仅提供 Linux x64（amd64）插件压缩包和 `checksums.txt`。包含 v0.1.7 的工具图片修复。

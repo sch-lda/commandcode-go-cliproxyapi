@@ -152,27 +152,63 @@ func upstreamAuthHeaders(route catalog.Route, key, sessionID string) http.Header
 		// Chat Completions and Responses endpoints are OpenAI-style bearer.
 		h = chatcompletions.AuthHeaders(key)
 	}
-	h.Set("x-commandcode-session", sessionID)
+	h.Set("CommandCode-Session-Id", sessionID)
 	return h
 }
 
 const emptyCommandCodeSessionID = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
+// normalizeCommandCodeSessionID enforces CommandCode's wire rules: 1-256
+// printable ASCII characters, never the literal strings null/undefined.
+func normalizeCommandCodeSessionID(raw string) (string, bool) {
+	sid := strings.TrimSpace(raw)
+	if sid == "" || len(sid) > 256 || strings.EqualFold(sid, "null") || strings.EqualFold(sid, "undefined") {
+		return "", false
+	}
+	for i := 0; i < len(sid); i++ {
+		if sid[i] < 0x20 || sid[i] > 0x7e {
+			return "", false
+		}
+	}
+	return sid, true
+}
+
+// headerSessionValues returns every value stored under name regardless of
+// the map key's capitalization (JSON-decoded headers are not canonicalized).
+func headerSessionValues(headers http.Header, name string) []string {
+	var values []string
+	for key, vals := range headers {
+		if strings.EqualFold(key, name) {
+			values = append(values, vals...)
+		}
+	}
+	return values
+}
+
 // resolveCommandCodeSessionID applies the FR-012/AC-H precedence: CPA's canonical
-// identity, an explicit inbound session header, then the existing content hash.
+// identity, an explicit inbound session header (in the order CommandCode
+// documents), then the existing content hash fallback.
 func resolveCommandCodeSessionID(req executorRequest) (string, *errclass.Error) {
-	if sid, ok := req.Metadata["canonical_session_id"].(string); ok && sid != "" {
-		return sid, nil
+	if sid, ok := req.Metadata["canonical_session_id"].(string); ok {
+		if sid, valid := normalizeCommandCodeSessionID(sid); valid {
+			return sid, nil
+		}
 	}
 	for _, name := range []string{
-		"X-Session-Affinity",
-		"X-Commandcode-Session",
-		"X-Session-Id",
+		"CommandCode-Session-Id",
 		"X-Claude-Code-Session-Id",
-		"Session-Id",
+		"session-id",
+		"session_id",
+		"x-session-affinity",
+		"x-deepseek-harness-session-id",
+		"agent-session-id",
+		"x-session-id",
+		"X-Commandcode-Session",
 	} {
-		if sid := req.Headers.Get(name); sid != "" {
-			return sid, nil
+		for _, raw := range headerSessionValues(req.Headers, name) {
+			if sid, valid := normalizeCommandCodeSessionID(raw); valid {
+				return sid, nil
+			}
 		}
 	}
 	return deriveCommandCodeSessionID(req.SourceFormat, req.OriginalRequest)

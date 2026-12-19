@@ -73,6 +73,12 @@ Without this plugin, a manual CommandCode GOAT / Pro / Max integration must mana
 - **CLIProxyAPI**: `v7.2.138+`
 - **Go Toolchain**: Go 1.26+ (CGO enabled for `-buildmode=c-shared`)
 
+## v0.1.9 upgrade and release notes
+
+- Upstream requests now send the session ID in the `CommandCode-Session-Id` header required by CommandCode. When the client provides none, a stable hash of the initial user turn is used as the fallback.
+- Recognize the other agent session headers CommandCode accepts, and skip invalid values such as empty strings, values over 256 characters, non-printable ASCII and `null`/`undefined`.
+- The [latest release](https://github.com/sch-lda/commandcode-go-cliproxyapi/releases/latest) provides the Linux x64 (amd64) archive `commandcode-go-cliproxyapi_<version>_linux_amd64.zip` and its SHA-256 checksum in `checksums.txt`. Extract and replace `commandcode-go-cliproxyapi.so`, restart CLIProxyAPI, then refresh Management Center. Existing auth files and configuration keep working.
+
 ## v0.1.8 upgrade and release notes
 
 - Responses tools can return screenshots and mixed text and image results. Choose a model that accepts images to use this feature.
